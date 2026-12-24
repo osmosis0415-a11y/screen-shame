@@ -40,7 +40,7 @@ button{cursor:pointer;touch-action:manipulation}
 .bar b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--text)}
 .week span:last-child,.num{font-variant-numeric:tabular-nums;text-align:right}
 label.f{display:block;font-weight:700;margin:14px 0 4px}
-input[type=text],input[type=number],select,textarea{width:100%;min-height:48px;border:1.5px solid #7f93bb;border-radius:6px;background:#fff;padding:9px 12px;font-weight:400}
+input[type=text],input[type=number],input[type=time],select,textarea{width:100%;min-height:48px;border:1.5px solid #7f93bb;border-radius:6px;background:#fff;padding:9px 12px;font-weight:400}
 textarea{min-height:120px;line-height:1.4;resize:vertical}
 .hm{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .sw{display:flex;align-items:center;gap:12px;min-height:50px;font-weight:700;margin-top:12px;border-top:1px solid var(--rule)}
@@ -73,3 +73,9 @@ dialog h2{margin-top:0}
 #stage.l3 .say{animation:shake .5s 3}
 @keyframes shake{25%{transform:translateX(-9px) rotate(-1deg)}75%{transform:translateX(9px) rotate(1deg)}}
 @media (prefers-reduced-motion:reduce){.em{animation:none;top:var(--t)}#stage.l3 .say{animation:none}}
+.reg{display:grid;grid-template-columns:repeat(7,1fr);border:2px solid var(--ink);background:#fff}
+.reg button{border:0;border-left:1px solid var(--rule);background:none;min-height:68px;padding:6px 0;font-size:14px;color:var(--text)}
+.reg button:first-child{border-left:0}
+.reg span,.reg b{display:block}.reg b{font-size:24px;line-height:1.2;min-height:29px}
+.reg .p b{color:#20704a}.reg .a b{color:var(--red)}
+.reg button:disabled{color:var(--soft);background:var(--page);cursor:default}

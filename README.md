@@ -6,6 +6,7 @@ An installable web app (PWA) for iPhone and Android that shames you for your scr
 
 - Sets a daily limit for the whole phone, plus limits per app.
 - Shames you at three levels: Warning (at the limit), Detention (1.5 times) and Parents called (twice).
+- Trains one specific habit: the app, when it happens, what you do instead, and off-limits hours. The limit drops weekly, and you move on only after keeping 5 of 7 days.
 - Lets you customise each level: roast lines, phone voice or your own recording, a full-screen video, and an emoji storm.
 - Takes screen time by typing, by timer, or by reading a screenshot of your phone's screen time page.
 - Can shame you when you leave an app, using a Shortcuts (iPhone) or MacroDroid (Android) automation that opens `?caught=AppName`.

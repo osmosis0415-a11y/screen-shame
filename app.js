@@ -9,7 +9,7 @@ const WHOLE = "Whole phone";
 const defaults = () => ({
   name: "", limit: 180, voice: "", tab: "today", level: 1,
   apps: {Instagram: 45, YouTube: 60, WhatsApp: 0},
-  days: {}, timer: null,
+  days: {}, timer: null, habit: null,
   shame: {
     1: {emoji: true, emojis: "👀 🙄 📱", audio: true, src: "voice", video: false, lines:
 `{name}, {time} on your phone today. The limit was {limit}.
@@ -75,12 +75,53 @@ const editDay = () => S.days[dayKey()] || (S.days[dayKey()] = day());
 const total = d => Math.max(d.total || 0, Object.values(d.apps).reduce((a, b) => a + b, 0));
 const step = r => r >= 2 ? 3 : r >= 1.5 ? 2 : r >= 1 ? 1 : 0;
 
+/* ---------- habit training ----------
+   One habit at a time. The limit drops in weekly steps, and a step is earned by keeping 5 days of 7. */
+const NEED = 5;
+const PRESETS = {
+  "Scrolling in bed": {win: ["22:30", "07:00"], trigger: "I get into bed", instead: "put the phone on charge across the room"},
+  "Scrolling while studying": {win: ["18:00", "21:00"], trigger: "I get stuck on a question", instead: "do 5 more MCQs"},
+  "Checking it on waking up": {win: ["06:00", "09:00"], trigger: "I wake up", instead: "drink water and get dressed first"}
+};
+const HABIT_LINES = `{name}, the deal was: {instead}. Not {app}.
+{app} again? You wrote this rule yourself, {name}.
+When {trigger}, you {instead}. That was the whole plan, {name}. One line.
+Every time you open {app}, you are training the wrong habit, {name}.`;
+const shift = (k, n) => { const [y, m, d] = k.split("-").map(Number); return dayKey(new Date(y, m - 1, d + n)); };
+const gap = (a, b) => { const f = k => { const [y, m, d] = k.split("-").map(Number); return Date.UTC(y, m - 1, d); }; return Math.round((f(b) - f(a)) / 864e5); };
+const stageLimit = (h, i = h.stage) => Math.max(1, Math.round(h.from - (h.from - h.to) * (Math.min(i, h.weeks - 1) + 1) / h.weeks));
+const limitOf = a => S.habit && S.habit.app === a ? stageLimit(S.habit) : S.apps[a];
+const clock = t => { const [h, m] = t.split(":").map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"}); };
+function offLimits(now = new Date()) {
+  const w = S.habit && S.habit.win; if (!w) return false;
+  const t = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+  return w[0] <= w[1] ? t >= w[0] && t < w[1] : t >= w[0] || t < w[1];
+}
+// "k" kept, "s" slipped, "" not marked. Logged evidence beats what you claim.
+function mark(k) {
+  const h = S.habit, d = day(k);
+  if (gap(h.start, k) >= 0 && (d.broke || (d.apps[h.app] || 0) > stageLimit(h))) return "s";
+  return h.marks[k] || "";
+}
+function run(want) {
+  let k = dayKey(), n = 0;
+  if (!mark(k)) k = shift(k, -1);
+  while (mark(k) === want) { n++; k = shift(k, -1); }
+  return n;
+}
+const weekDays = () => [...Array(7)].map((_, i) => shift(S.habit.start, i));
+const kept = () => weekDays().filter(k => mark(k) === "k").length;
+const habitLine = () => { const l = S.habit.lines.split("\n").map(s => s.trim()).filter(Boolean); return l[Math.floor(Math.random() * l.length)] || ""; };
+const habitVerdict = () => ({level: 1, app: S.habit.app, time: day().apps[S.habit.app] || 0, limit: stageLimit(S.habit), habit: true});
+function owe() { S.habit.owed = true; save(); }
+
 function verdict() {
   const d = day(), t = total(d);
   let best = {level: S.limit ? step(t / S.limit) : 0, app: "Your phone", time: t, limit: S.limit};
   for (const [a, m] of Object.entries(d.apps)) {
-    const lim = S.apps[a];
-    if (lim && step(m / lim) > best.level) best = {level: step(m / lim), app: a, time: m, limit: lim};
+    const lim = limitOf(a);
+    if (S.habit && S.habit.app === a && m <= lim) continue; // "at most" includes the limit itself
+    if (lim && step(m / lim) > best.level) best = {level: step(m / lim), app: a, time: m, limit: lim, habit: !!S.habit && S.habit.app === a};
   }
   if (best.app === "Your phone") {
     const top = Object.entries(d.apps).sort((a, b) => b[1] - a[1])[0];
@@ -102,8 +143,9 @@ function findTimes(text) {
 let stopShame = () => {};
 function fill(line, v, talk) {
   const f = talk ? spoken : fmt;
-  const map = {name: S.name || "you there", time: f(v.time), limit: f(v.limit), over: f(Math.max(0, v.time - v.limit)), app: v.app};
-  return line.replace(/\{(name|time|limit|over|app)\}/g, (_, k) => map[k]);
+  const map = {name: S.name || "you there", time: f(v.time), limit: f(v.limit), over: f(Math.max(0, v.time - v.limit)), app: v.app,
+    instead: S.habit ? S.habit.instead : "put it down", trigger: S.habit ? S.habit.trigger.replace(/^I /, "you ") : "you reach for it"};
+  return line.replace(/\{(name|time|limit|over|app|instead|trigger)\}/g, (_, k) => map[k]);
 }
 async function shame(level, v, text) {
   stopShame();
@@ -130,7 +172,8 @@ async function shame(level, v, text) {
   } else if (c.audio && c.src === "file") { audio = new Audio(); audio.loop = level === 3; }
 
   stage.className = "l" + level;
-  stage.innerHTML = `<div class="stamp">${LEVELS[level]}</div><p class="say">${esc(fill(line, v))}</p><button class="btn">I'm putting it down</button>`;
+  stage.innerHTML = `<div class="stamp">${LEVELS[level]}</div><p class="say">${esc(fill(line, v))}</p><button class="btn"></button>`;
+  $(".btn", stage).textContent = v.habit && S.habit ? `OK, I'll ${S.habit.instead}` : "I'm putting it down";
   stage.hidden = false;
   $(".btn", stage).onclick = () => stopShame();
   $(".btn", stage).focus({preventScroll: true});
@@ -172,8 +215,10 @@ function storm(stage, set, n) {
 function judge() {
   const v = verdict(), d = editDay();
   const worse = v.level > (d.done || 0);
-  d.done = v.level; save(); render();
-  if (worse) shame(v.level, v);
+  d.done = v.level;
+  if (worse && v.habit) S.habit.owed = true;
+  save(); render();
+  if (worse) shame(v.level, v, v.habit ? habitLine() : "");
 }
 
 /* ---------- views ---------- */
@@ -183,7 +228,7 @@ let tick;
 function render() {
   clearInterval(tick);
   document.querySelectorAll("#tabs button").forEach(b => b.dataset.tab === S.tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-  ({today: viewToday, shaming: viewShaming, setup: viewSetup}[S.tab] || viewToday)();
+  ({today: viewToday, habit: viewHabit, shaming: viewShaming, setup: viewSetup}[S.tab] || viewToday)();
 }
 function viewToday() {
   const d = day(), t = total(d), v = verdict(), who = esc(S.name || "This student");
@@ -200,18 +245,20 @@ function viewToday() {
   <h1>${new Date().toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long"})}</h1>
   <div class="remark ${v.level ? "over" : ""}">${remark}${v.level ? `<span class="stamp">${LEVELS[v.level]}</span>` : t ? `<span class="stamp ok">Behaving</span>` : ""}</div>
   <div style="margin-top:18px"><button class="btn red wide" id="now">Shame me now</button></div>
+  ${habitCard()}
   <h2>Confess screen time</h2>
   ${S.timer ? `<p>You've been on <b>${esc(S.timer.app)}</b> for <b id="el"></b>.</p><div class="row"><button class="btn main" id="stop">Stop and log it</button><button class="btn" id="drop">Discard</button></div>`
   : `<div class="row"><button class="btn main" id="add">Type it in</button><button class="btn" id="shot">Read a screenshot</button><button class="btn" id="go">Start a timer</button></div>`}
   <input type="file" id="shotf" accept="image/*" hidden>
   ${names.length ? `<h2>Today by app</h2><ul class="list">${names.map(a => {
-    const m = d.apps[a] || 0, lim = S.apps[a], c = d.caught[a];
+    const m = d.apps[a] || 0, lim = limitOf(a), c = d.caught[a];
     return `<li><span class="n">${esc(a)}${c ? ` <span class="soft">caught ${c}×</span>` : ""}</span><span class="num ${lim && m >= lim ? "late" : ""}">${m ? fmt(m) : ""}${m && lim ? ` of ${fmt(lim)}` : ""}</span><button class="link" data-rm="${esc(a)}" aria-label="Remove ${esc(a)}">Remove</button></li>`; }).join("")}</ul>` : ""}
   ${d.total ? `<p style="margin-top:10px">Whole phone set to ${fmt(d.total)}. <button class="link" id="rmt">Remove</button></p>` : ""}
   <h2>This week</h2>
   <div class="week">${days.map(x => { const m = total(day(dayKey(x))); return `<span>${x.toLocaleDateString(undefined, {weekday: "short"})}</span><span class="bar ${m >= S.limit ? "late" : ""}"><i style="width:${m / max * 100}%"></i><b style="left:${S.limit / max * 100}%"></b></span><span>${m ? fmt(m) : "–"}</span>`; }).join("")}</div>
   <p class="soft" style="margin-top:8px">The black line is your ${fmt(S.limit)} limit.</p>`;
-  $("#now").onclick = () => shame(v.level || 1, v);
+  $("#now").onclick = () => shame(v.level || 1, v, v.habit ? habitLine() : "");
+  wireHabitCard();
   if (S.timer) {
     const upd = () => { const s = Math.max(0, Math.floor((Date.now() - S.timer.start) / 1000)); $("#el").textContent = s < 60 ? s + "s" : fmt(Math.floor(s / 60)); };
     upd(); tick = setInterval(upd, 1000);
@@ -223,7 +270,7 @@ function viewToday() {
     $("#shot").onclick = () => $("#shotf").click();
     $("#shotf").onchange = e => e.target.files[0] && readShot(e.target.files[0]);
   }
-  document.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { const x = editDay(); delete x.apps[b.dataset.rm]; delete x.caught[b.dataset.rm]; x.done = verdict().level; save(); render(); });
+  document.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { const x = editDay(); delete x.apps[b.dataset.rm]; delete x.caught[b.dataset.rm]; if (S.habit && S.habit.app === b.dataset.rm) x.broke = false; x.done = verdict().level; save(); render(); });
   if ($("#rmt")) $("#rmt").onclick = () => { const x = editDay(); x.total = 0; x.done = verdict().level; save(); render(); };
 }
 
@@ -290,6 +337,94 @@ async function readShot(file) {
     console.error(e);
     if ($("#sheet").open) { addSheet({}); toast("Couldn't read the screenshot. Check your internet, or type it in."); }
   }
+}
+
+function habitCard() {
+  const h = S.habit;
+  if (!h) return `<h2>Train one habit</h2><p>Pick the exact habit you want gone, and get a weekly plan for it.</p><button class="btn main wide" id="hnew">Choose a habit</button>`;
+  const m = mark(dayKey());
+  return `<h2>Today's rule</h2><p><b>${esc(h.app)} for ${fmt(stageLimit(h))} at most${h.win ? `, and never from ${clock(h.win[0])} to ${clock(h.win[1])}` : ""}.</b></p>
+  ${h.owed ? `<p class="late">You slipped, so you owe this: ${esc(h.instead)}.</p><button class="btn red wide" id="paid" style="margin-bottom:12px">Done, I made up for it</button>` : ""}
+  ${m === "s" ? `<p>Today counts as a slip. One is an accident. Don't make it two.</p>` : m === "k" ? `<p>Marked as kept. Log any more ${esc(h.app)} time and this can still change.</p>`
+  : `<div class="row"><button class="btn main" id="hk">I kept it today</button><button class="btn" id="hs">I slipped</button></div>`}`;
+}
+function wireHabitCard() {
+  if ($("#hnew")) $("#hnew").onclick = () => { S.tab = "habit"; save(); render(); scrollTo(0, 0); };
+  if ($("#hk")) $("#hk").onclick = () => { S.habit.marks[dayKey()] = "k"; save(); render(); const n = run("k"); toast(n > 1 ? `${n} days in a row` : "Day marked as kept"); };
+  if ($("#hs")) $("#hs").onclick = () => { S.habit.marks[dayKey()] = "s"; owe(); render(); shame(Math.min(3, run("s")), habitVerdict(), habitLine()); };
+  if ($("#paid")) $("#paid").onclick = () => { S.habit.owed = false; S.habit.repairs++; save(); render(); toast("Made up for"); };
+}
+function viewHabit() {
+  const h = S.habit;
+  if (!h) return habitForm();
+  const today = dayKey(), over = gap(h.start, today) >= 7, k = kept(), n = run("k"), last = h.stage >= h.weeks - 1;
+  $("#view").innerHTML = `<h1>${esc(h.app)} training</h1>
+  <div class="remark" style="min-height:0">When ${esc(h.trigger)}, I will ${esc(h.instead)}.</div>
+  ${habitCard()}
+  <h2>${h.stage >= h.weeks ? "Keeping it up" : `Week ${h.stage + 1} of ${h.weeks}`}</h2>
+  <div class="reg">${weekDays().map(x => { const m = mark(x), fut = gap(today, x) > 0, [y, mo, d] = x.split("-").map(Number), dt = new Date(y, mo - 1, d);
+    return `<button data-d="${x}" class="${m === "k" ? "p" : m === "s" ? "a" : ""}" ${fut ? "disabled" : ""} aria-label="${dt.toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long"})}, ${m === "k" ? "kept" : m === "s" ? "slipped" : "not marked"}"><span>${dt.toLocaleDateString(undefined, {weekday: "short"})}</span><b>${m === "k" ? "✓" : m === "s" ? "✗" : x === today ? "?" : ""}</b></button>`; }).join("")}</div>
+  <p class="soft" style="margin-top:8px">Tap a day to change it. Unmarked days don't count as kept.</p>
+  <p>${k} of 7 days kept. ${k >= NEED ? (last ? "This week is safe." : "You've earned the next step.") : `You need ${NEED} to ${last ? "hold your target" : "move on"}, or you repeat this week.`}${n > 1 ? ` You're on ${n} days in a row.` : ""}${h.repairs ? ` You've made up for ${h.repairs} slip${h.repairs > 1 ? "s" : ""}.` : ""}</p>
+  ${over ? `<button class="btn main wide" id="fin">Finish this week</button>` : ""}
+  <h2>The plan</h2>
+  <ul class="list">${[...Array(h.weeks)].map((_, i) => `<li><span class="n" ${i === h.stage ? 'style="font-weight:700"' : ""}>Week ${i + 1}</span><span class="num" ${i === h.stage ? 'style="font-weight:700"' : ""}>${fmt(stageLimit(h, i))} a day</span><span style="width:72px;text-align:right" class="soft">${i < h.stage ? "Passed" : i === h.stage ? "Now" : ""}</span></li>`).join("")}</ul>
+  <label class="f" for="hl">What it says when you break this habit</label>
+  <textarea id="hl" rows="7">${esc(h.lines)}</textarea>
+  <p class="soft">One roast per line. You can use {name} {app} {instead} {trigger} {time} {limit}. Sound, video and emojis come from the Shaming tab.</p>
+  <div class="row"><button class="btn" id="ed">Edit habit</button><button class="btn" id="end">Stop training</button></div>`;
+  wireHabitCard();
+  $("#hl").oninput = e => { h.lines = e.target.value; save(); };
+  document.querySelectorAll("[data-d]").forEach(b => b.onclick = () => {
+    const x = b.dataset.d, d = day(x);
+    if (d.broke) return toast(`You were caught on ${h.app} that day. It stays a slip.`);
+    if ((d.apps[h.app] || 0) > stageLimit(h)) return toast("Your logged time was over the limit. It stays a slip.");
+    const m = mark(x); if (m === "k") h.marks[x] = "s"; else if (m === "s") delete h.marks[x]; else h.marks[x] = "k";
+    save(); render();
+  });
+  if ($("#fin")) $("#fin").onclick = () => {
+    const won = k >= NEED;
+    weekDays().forEach(x => { const m = mark(x); if (m) h.marks[x] = m; }); // freeze before the limit changes
+    if (won) h.stage = Math.min(h.weeks, h.stage + 1);
+    h.start = today; save(); render(); scrollTo(0, 0);
+    if (won) openSheet(`<h2>Week passed</h2><p>You kept ${k} of 7 days. ${h.stage >= h.weeks ? `You've reached your target of ${fmt(h.to)}. Keep marking days so it stays that way.` : `Your new limit is ${fmt(stageLimit(h))} a day.`}</p><button class="btn main" data-close>Start the week</button>`);
+    else shame(k <= 2 ? 3 : 2, habitVerdict(), `{name}, ${k} out of 7. You repeat the week.`);
+  };
+  $("#ed").onclick = () => habitForm(h);
+  $("#end").onclick = () => {
+    const s = openSheet(`<h2>Stop training this habit?</h2><p>Your plan and the days you marked will be deleted. Your screen time history stays.</p><div class="row"><button class="btn red" id="ok">Stop training</button><button class="btn" data-close>Keep going</button></div>`);
+    $("#ok", s).onclick = () => { S.habit = null; save(); s.close(); render(); };
+  };
+}
+function habitForm(h) {
+  const v = h || {app: Object.keys(S.apps)[0], from: 90, to: 30, weeks: 4, win: ["22:30", "07:00"], trigger: "", instead: ""};
+  $("#view").innerHTML = `<h1>${h ? "Edit your habit" : "Which habit are you breaking?"}</h1>
+  ${h ? "" : `<p>One habit at a time. Start from an example or write your own.</p><div class="row">${Object.keys(PRESETS).map(p => `<button class="btn" data-p="${p}">${p}</button>`).join("")}</div>`}
+  <label class="f" for="app">App</label><select id="app">${appOpts(v.app)}</select>${newApp}
+  <label class="f" for="tr">When does it happen? "When…"</label><input type="text" id="tr" maxlength="60" placeholder="I get into bed" value="${esc(v.trigger)}">
+  <label class="f" for="ins">What will you do instead? "I will…"</label><input type="text" id="ins" maxlength="60" placeholder="put the phone on charge across the room" value="${esc(v.instead)}">
+  <div class="hm"><div><label class="f" for="fr">Minutes a day now</label><input type="number" id="fr" inputmode="numeric" min="1" max="1440" value="${v.from}"></div><div><label class="f" for="to">Minutes you want</label><input type="number" id="to" inputmode="numeric" min="1" max="1440" value="${v.to}"></div></div>
+  <label class="f" for="wk">Get there in</label><select id="wk">${[2, 3, 4, 6, 8].map(n => `<option value="${n}" ${n === v.weeks ? "selected" : ""}>${n} weeks</option>`).join("")}</select>
+  <label class="sw"><input type="checkbox" id="wo" ${v.win ? "checked" : ""}>Off-limits hours</label>
+  <div class="hm" id="wb" ${v.win ? "" : "hidden"}><div><label class="f" for="w1">From</label><input type="time" id="w1" value="${v.win ? v.win[0] : "22:30"}"></div><div><label class="f" for="w2">Until</label><input type="time" id="w2" value="${v.win ? v.win[1] : "07:00"}"></div></div>
+  <div class="row" style="margin-top:20px"><button class="btn main" id="hsave">${h ? "Save habit" : "Start training"}</button>${h ? `<button class="btn" id="hc">Cancel</button>` : ""}</div>`;
+  const pick = appPicker($("#view"));
+  $("#wo").onchange = e => { $("#wb").hidden = !e.target.checked; };
+  document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { const p = PRESETS[b.dataset.p]; $("#tr").value = p.trigger; $("#ins").value = p.instead; $("#wo").checked = true; $("#wb").hidden = false; [$("#w1").value, $("#w2").value] = p.win; $("#tr").scrollIntoView({block: "center"}); });
+  if (h) $("#hc").onclick = render;
+  $("#hsave").onclick = () => {
+    const trim = s => s.trim().replace(/[.\s]+$/, ""), tr = trim($("#tr").value).replace(/^when\s+/i, ""), ins = trim($("#ins").value).replace(/^(i will|i'll)\s+/i, "");
+    const from = Math.round(+$("#fr").value), to = Math.round(+$("#to").value), weeks = +$("#wk").value, w = [$("#w1").value, $("#w2").value];
+    if (!tr) return toast("Say when it happens. That's what you're training against.");
+    if (!ins) return toast("Say what you'll do instead");
+    if (!(from >= 1 && from <= 1440 && to >= 1 && to <= from)) return toast("The minutes you want can't be more than the minutes now");
+    if ($("#wo").checked && (!w[0] || !w[1] || w[0] === w[1])) return toast("Set two different off-limits times");
+    const app = pick(); if (!app) return;
+    const same = h && h.app === app && h.from === from && h.to === to && h.weeks === weeks;
+    const base = h && h.app === app ? h : {marks: {}, repairs: 0, owed: false, lines: h ? h.lines : HABIT_LINES};
+    S.habit = {...base, app, from, to, weeks, trigger: tr, instead: ins, win: $("#wo").checked ? w : null, stage: same ? h.stage : 0, start: same ? h.start : dayKey()};
+    save(); render(); scrollTo(0, 0);
+  };
 }
 
 async function viewShaming() {
@@ -369,7 +504,7 @@ function viewSetup() {
   <div class="hm"><input type="number" id="lh" aria-label="Hours" inputmode="numeric" min="0" max="23" value="${Math.floor(S.limit / 60)}"><input type="number" id="lm" aria-label="Minutes" inputmode="numeric" min="0" max="59" value="${S.limit % 60}"></div>
   <p class="soft" style="margin-top:4px">Hours, then minutes.</p>
   <h2>App limits</h2>
-  <ul class="list">${names.map(a => `<li><span class="n">${esc(a)}</span><input type="number" data-lim="${esc(a)}" aria-label="${esc(a)} limit in minutes" inputmode="numeric" min="0" max="1440" value="${S.apps[a] || ""}" placeholder="none" style="width:84px"><span class="soft">min</span><button class="link" data-del="${esc(a)}" aria-label="Remove ${esc(a)}">Remove</button></li>`).join("")}</ul>
+  <ul class="list">${names.map(a => `<li><span class="n">${esc(a)}</span>${S.habit && S.habit.app === a ? `<span class="soft">${fmt(limitOf(a))}, set by your habit</span></li>` : `<input type="number" data-lim="${esc(a)}" aria-label="${esc(a)} limit in minutes" inputmode="numeric" min="0" max="1440" value="${S.apps[a] || ""}" placeholder="none" style="width:84px"><span class="soft">min</span><button class="link" data-del="${esc(a)}" aria-label="Remove ${esc(a)}">Remove</button></li>`}`).join("")}</ul>
   <button class="btn" id="addapp" style="margin-top:12px">Add an app</button>
   <h2>Put it on your phone</h2>
   <h3>iPhone</h3><p>In Safari, tap Share, then Add to Home Screen.</p>
@@ -380,7 +515,7 @@ function viewSetup() {
   <h3>iPhone, with Shortcuts</h3><ol><li>Open Shortcuts, go to Automation and add a new one.</li><li>Choose App, pick the app, tick <b>Is Closed</b> and untick Is Opened.</li><li>Choose Run Immediately.</li><li>Add the Open URLs action and paste the link.</li></ol>
   <p class="soft">The link opens in Safari, which keeps separate data from the Home Screen app. Set your sounds and videos up in Safari too if you use this.</p>
   <h3>Android, with MacroDroid</h3><ol><li>Add a macro with the trigger Application Closed, and pick the app.</li><li>Add the Open Website action and paste the link.</li></ol>
-  <p class="soft">Three catches in a day earn a Warning, six a Detention and ten a call to your parents. (Nobody is really called.)</p>
+  <p class="soft">The first two catches in a day are reminders. Three earn a Warning, six a Detention and ten a call to your parents. (Nobody is really called.) During your habit's off-limits hours there are no reminders: it goes straight to Detention.</p>
   <h2>Start over</h2><button class="btn" id="reset">Erase everything</button>`;
   $("#name").oninput = e => { S.name = e.target.value.trim(); save(); };
   const lim = () => { const v = (+$("#lh").value || 0) * 60 + (+$("#lm").value || 0); if (v > 0 && v < 1440) { S.limit = v; save(); } };
@@ -408,15 +543,26 @@ function gate(level, v, title, text) {
   st.innerHTML = `<div class="stamp">${LEVELS[level]}</div><p class="say">${esc(title)}</p><button class="btn">Face it</button>`;
   st.hidden = false; $(".btn", st).onclick = () => shame(level, v, text);
 }
+function remind(app, n, mine) {
+  const st = $("#stage"), h = S.habit; st.className = "l1";
+  st.innerHTML = `<div class="stamp">Reminder</div><p class="say"></p><button class="btn"></button>`;
+  $(".say", st).textContent = `That's ${app} ${n === 1 ? "once" : "twice"} today. ${mine ? `When ${h.trigger.replace(/^I /, "you ")}, you said you'd ${h.instead}.` : "The third time, you get shamed."}`;
+  $(".btn", st).textContent = mine ? `I'll ${h.instead}` : "Understood";
+  st.hidden = false; $(".btn", st).onclick = () => { st.hidden = true; st.innerHTML = ""; };
+}
 function arrive() {
   const q = new URLSearchParams(location.search), app = (q.get("caught") || "").trim().slice(0, 30);
   if (location.search) history.replaceState(null, "", location.pathname);
   if (app) {
-    const d = editDay(), n = d.caught[app] = (d.caught[app] || 0) + 1, v = verdict();
-    const lv = Math.max(1, v.level, n >= 10 ? 3 : n >= 6 ? 2 : 1);
+    const d = editDay(), n = d.caught[app] = (d.caught[app] || 0) + 1;
+    const mine = !!S.habit && S.habit.app === app, banned = mine && offLimits();
+    if (banned) { d.broke = true; S.habit.owed = true; }
+    const v = verdict(), lv = Math.max(n >= 10 ? 3 : n >= 6 ? 2 : n >= 3 ? 1 : 0, v.level, banned ? 2 : 0);
+    d.done = Math.max(d.done || 0, v.level);
     S.tab = "today"; save(); render();
-    const times = n === 1 ? "once" : `${n} times`;
-    gate(lv, {...v, app}, `${app} again?`, v.level ? "" : `{name}, you've been on {app} ${times} today.${n >= 3 ? " It hasn't changed since last time." : ""}`);
+    const hv = {...v, app, habit: mine, time: d.apps[app] || v.time, limit: limitOf(app) || v.limit};
+    if (!lv) return remind(app, n, mine);
+    gate(lv, hv, banned ? `${app} is off limits right now.` : `${app} again?`, mine ? habitLine() : v.level ? "" : `{name}, you've been on {app} ${n} times today. It hasn't changed since last time.`);
     return;
   }
   if (q.get("shared") && window.caches) {
@@ -425,7 +571,7 @@ function arrive() {
     return;
   }
   const v = verdict();
-  if (v.level > (day().done || 0)) { editDay().done = v.level; save(); gate(v.level, v, "We need to talk."); }
+  if (v.level > (day().done || 0)) { editDay().done = v.level; save(); gate(v.level, v, "We need to talk.", v.habit ? habitLine() : ""); }
 }
 $("#tabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; stopRec(); S.tab = b.dataset.tab; save(); render(); scrollTo(0, 0); };
 document.addEventListener("keydown", e => { if (e.key === "Escape") stopShame(); });
