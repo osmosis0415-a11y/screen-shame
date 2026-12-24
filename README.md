@@ -29,6 +29,6 @@ Then open http://localhost:8000.
 
 Settings, history, recordings and videos stay in the browser on your device. There is no server or account. Reading a screenshot downloads the Tesseract.js text reader from jsDelivr; the picture itself is not uploaded.
 
-When you change any file, raise the `CACHE` version in `sw.js`.
+When you change any file, raise the version in both places: `CACHE` and `?v=` in `sw.js`, and `?v=` in `index.html`.
 
 Fonts: Kalam and Mukta, SIL Open Font License.
