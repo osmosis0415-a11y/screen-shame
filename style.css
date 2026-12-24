@@ -86,3 +86,31 @@ dialog h2{margin-top:0}
 .reg span,.reg b{display:block}.reg b{font-size:24px;line-height:1.2;min-height:29px}
 .reg .p b{color:#20704a}.reg .a b{color:var(--red)}
 .reg button:disabled{color:var(--soft);background:var(--page);cursor:default}
+.pet{margin:14px 0 0}
+.pet p{margin:0 0 4px}
+.yard{display:flex;align-items:flex-end;justify-content:center;border-bottom:3px solid var(--ink);margin-bottom:12px;height:216px}
+#pet{border:0;background:none;padding:0;width:200px;height:215px;position:relative;touch-action:pan-y;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+.petsvg{display:block;width:100%;height:auto;overflow:visible}
+.bowl{width:70px;margin:0 0 -1px -14px}
+.pick .btn{display:block;padding:10px 12px}.pick .petsvg{width:120px;margin:-46px auto 6px}
+.heart{position:absolute;color:var(--red);font-size:26px;line-height:1;pointer-events:none}
+.petsvg .joy{opacity:0}.petsvg.petted .joy{opacity:1}.petsvg.petted .blink{opacity:0}
+.look{transform:translate(var(--lx,0),var(--ly,0));transition:transform .18s ease-out}
+.head{transform:rotate(var(--tilt,0deg));transform-origin:0 30px;transition:transform .5s ease-out}
+.breathe{transform-origin:100px 208px;animation:breathe 2.8s ease-in-out infinite}
+.asleep .breathe{animation-duration:4.6s}
+.blink{animation:blink 4.7s infinite}
+.tail{animation:wag 1.5s ease-in-out infinite alternate}
+.happy .tail,.petted .tail{animation-duration:.24s}.asleep .tail,.sad .tail{animation:none}
+.happy .head{animation:nod 1.6s ease-in-out infinite}
+.z{animation:zed 3.4s ease-in-out infinite}.z2{animation-delay:1.1s}
+@keyframes breathe{50%{transform:scale(1.025,1.03)}}
+@keyframes blink{0%,93%,100%{transform:none}96%{transform:scaleY(.08)}}
+@keyframes wag{from{transform:rotate(-9deg)}to{transform:rotate(13deg)}}
+@keyframes nod{50%{transform:translateY(-3px) rotate(4deg)}}
+@keyframes zed{0%{opacity:0;transform:translateY(8px)}40%{opacity:1}100%{opacity:0;transform:translateY(-16px)}}
+.witness{position:relative;z-index:2;display:flex;align-items:flex-end;gap:8px;max-width:640px;width:100%;align-self:center;margin-bottom:-2px;height:112px;pointer-events:none}
+.witness .petsvg{width:118px;flex:none}
+.witness span{background:#fff;color:var(--text);padding:6px 12px;border-radius:6px;margin-bottom:44px;font-weight:700}
+#stage.vid .witness{display:none}
+@media (prefers-reduced-motion:reduce){.petsvg *{animation:none!important;transition:none!important}}

@@ -9,7 +9,7 @@ const WHOLE = "Whole phone";
 const defaults = () => ({
   name: "", limit: 180, voice: "", tab: "today", level: 1,
   apps: {Instagram: 45, YouTube: 60, WhatsApp: 0},
-  days: {}, timer: null, habit: null,
+  days: {}, timer: null, habit: null, pet: null,
   shame: {
     1: {emoji: true, move: "rain", emojis: "👀 🙄 📱", audio: true, src: "voice", video: false, lines:
 `{name}, {time} on your phone today. The limit was {limit}.
@@ -177,7 +177,7 @@ async function shame(level, v, text) {
   } else if (c.audio && c.src === "file") { audio = new Audio(); audio.loop = level === 3; }
 
   stage.className = "l" + level;
-  stage.innerHTML = `<div class="stamp">${LEVELS[level]}</div><p class="sr" role="alert">${esc(fill(line, v))}</p><p class="say" aria-hidden="true"></p><button class="btn"></button>`;
+  stage.innerHTML = `<div class="stamp">${LEVELS[level]}</div><p class="sr" role="alert">${esc(fill(line, v))}</p><p class="say" aria-hidden="true"></p>${witness(level)}<button class="btn"></button>`;
   $(".btn", stage).textContent = v.habit && S.habit ? `OK, I'll ${S.habit.instead}` : "I'm putting it down";
   stage.hidden = false;
   $(".btn", stage).onclick = tear;
@@ -358,6 +358,136 @@ function judge() {
   if (worse) shame(v.level, v, v.habit ? habitLine() : "");
 }
 
+/* ---------- pet ----------
+   Drawn from one number, g: 0 is newborn, 1 is fully grown. It grows only on kept days and never shrinks for a slip. */
+const GROWN = 28;
+const COATS = {Orange: ["#e2924a", "#b9682a", "#fbe6cc"], Grey: ["#8f98a9", "#646d80", "#e9edf3"], Black: ["#4b4757", "#312e3b", "#d9d5e0"], Cream: ["#efdcbc", "#c9a878", "#fffaf0"]};
+const petDays = () => {
+  const h = S.habit, own = h ? new Set([...Object.keys(h.marks), ...weekDays()]) : [];
+  return (S.pet.base || 0) + [...own].filter(k => mark(k) === "k").length;
+};
+const bankPet = () => { if (S.pet && S.habit) S.pet.base = petDays(); };
+const ageName = n => n >= GROWN ? "fully grown" : n >= 14 ? (S.pet.kind === "dog" ? "a young dog" : "a young cat") : n >= 5 ? (S.pet.kind === "dog" ? "a puppy" : "a kitten") : "a newborn";
+function petMood() {
+  const h = new Date().getHours();
+  if (h >= 22 || h < 6 || offLimits()) return "asleep";
+  if ((S.habit && mark(dayKey()) === "s") || verdict().level) return "sad";
+  if (S.habit && mark(dayKey()) === "k") return "happy";
+  return "waiting";
+}
+function petSVG(p, g, mood) {
+  const [c, dk, lt] = COATS[p.coat] || COATS.Orange, dog = p.kind === "dog", ink = "#241f2e", R = Math.round;
+  const bh = 40 + 58 * g, bw = 31 + 17 * g, hr = 33 + 5 * g, hy = 208 - bh - hr * .55, k = .8 + .2 * g, lw = 12 + 5 * g, sad = mood === "sad", zz = mood === "asleep";
+  const top = hy + hr * .55, eyeX = hr * .42, eyeY = hr * (dog ? -.02 : .04), er = 6.6 - .9 * g;
+  const tail = dog
+    ? `<path d="M${100 + bw * .75} 196q${16 + 10 * g} ${-6 - 8 * g} ${14 + 14 * g} ${-26 - 22 * g}" fill="none" stroke="${c}" stroke-width="${8 + 3 * g}" stroke-linecap="round"/>`
+    : `<path d="M${100 + bw * .75} 200c${20 + 14 * g} 4 ${26 + 10 * g} ${-20 - 14 * g} ${14 + 10 * g} ${-34 - 24 * g}s${-2} ${-14 - 8 * g} 9 ${-18 - 6 * g}" fill="none" stroke="${c}" stroke-width="${7 + 2.5 * g}" stroke-linecap="round"/>`;
+  const el = 26 + 14 * g, droop = sad ? 6 : 0;
+  const ear = s => dog
+    ? `<g transform="scale(${s} 1)"><path class="ear" d="M${hr * .5} ${-hr * .86}C${hr * 1.15} ${-hr * 1.05 + droop} ${hr * 1.45} ${-hr * .3 + droop} ${hr * 1.22} ${-hr * .55 + el}C${hr * 1.05} ${-hr * .3 + el} ${hr * .82} ${-hr * .55 + el} ${hr * .8} ${-hr * .2}Z" fill="${dk}"/></g>`
+    : `<g transform="scale(${s} 1)${sad ? " rotate(16)" : ""}"><path class="ear" d="M${hr * .28} ${-hr * .8}L${hr * .82} ${-hr * (1.32 + .14 * g)}Q${hr * .98} ${-hr * .9} ${hr * .98} ${-hr * .28}Z" fill="${c}"/><path d="M${hr * .5} ${-hr * .84}L${hr * .78} ${-hr * (1.12 + .1 * g)}L${hr * .86} ${-hr * .55}Z" fill="#f0a3a3"/></g>`;
+  const eye = s => zz ? `<path d="M${s * eyeX - 7} ${eyeY + 1}q7 6 14 0" fill="none" stroke="${ink}" stroke-width="2.6" stroke-linecap="round"/>`
+    : `<g transform="translate(${s * eyeX} ${eyeY})"><g class="blink"><ellipse rx="${er + 1.6}" ry="${er + 2.4}" fill="${p.coat === "Black" ? "#f4f0dc" : "#fff"}"/><g class="look"><ellipse rx="${er}" ry="${er + (dog ? .6 : 1)}" fill="${ink}"/><circle cx="2.2" cy="-2.6" r="2.1" fill="#fff"/><circle cx="-1.8" cy="2.4" r="1" fill="#fff"/></g></g>
+      <path class="joy" d="M-8 2q8 -10 16 0" fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>${sad ? `<path d="M${-s * 7} ${-er - 4}L${s * 7} ${-er - .5}" stroke="${ink}" stroke-width="2.6" stroke-linecap="round" transform="scale(1 1)"/>` : ""}</g>`;
+  const my = hr * .42, face = dog
+    ? `<ellipse cx="0" cy="${my}" rx="${hr * (.42 + .06 * g)}" ry="${hr * (.32 + .08 * g)}" fill="${lt}"/>
+       ${mood === "happy" ? `<path d="M-5 ${my + 9}h10v7a5 5 0 0 1-10 0z" fill="#ee7f8c"/>` : ""}
+       <path d="M0 ${my - 3}v8${sad ? "m-8 6q8 -7 16 0" : "m-9 0q4.500 6 9 0q4.500 6 9 0"}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+       <ellipse cx="0" cy="${my - 6}" rx="${6 + 1.5 * g}" ry="${4.4 + g}" fill="${ink}"/>`
+    : `<ellipse cx="0" cy="${my}" rx="${hr * .34}" ry="${hr * .22}" fill="${lt}"/>
+       <path d="M-4 ${my - 5}h8l-4 5z" fill="#e2747f"/><path d="M0 ${my}v2${sad ? "m-6 5q6 -5 12 0" : "m-7 0q3.500 5 7 0q3.500 5 7 0"}" fill="none" stroke="${ink}" stroke-width="2.2" stroke-linecap="round"/>
+       <path d="M${-hr * .5} ${my - 2}l${-hr * .62} -5M${-hr * .5} ${my + 4}l${-hr * .6} 3M${hr * .5} ${my - 2}l${hr * .62} -5M${hr * .5} ${my + 4}l${hr * .6} 3" stroke="${dk}" stroke-width="1.500" stroke-linecap="round"/>
+       <path d="M0 ${-hr * .92}v${hr * .3}M${-hr * .22} ${-hr * .88}v${hr * .22}M${hr * .22} ${-hr * .88}v${hr * .22}" stroke="${dk}" stroke-width="4" stroke-linecap="round"/>`;
+  return `<svg class="petsvg ${mood}" viewBox="0 0 200 215" role="img" aria-label="${esc(p.name)} the ${p.kind}, ${mood}">
+  <ellipse cx="100" cy="207" rx="${(bw + 16) * k}" ry="5" fill="#1d3f9422"/>
+  <g transform="translate(100 208) scale(${k}) translate(-100 -208)">
+  <g class="tail" style="transform-origin:${R(100 + bw * .75)}px 197px">${tail}</g>
+  <g class="breathe">
+    <path d="M${100 - hr * .5} ${top - 6}C${100 - bw * 1.05} ${top + bh * .3} ${100 - bw * 1.15} 208 ${100 - bw * .8} 208H${100 + bw * .8}C${100 + bw * 1.15} 208 ${100 + bw * 1.05} ${top + bh * .3} ${100 + hr * .5} ${top - 6}Z" fill="${c}"/>
+    <ellipse cx="100" cy="${top + bh * .42}" rx="${bw * .46}" ry="${bh * .36}" fill="${lt}"/>
+    ${[-1, 1].map(s => `<ellipse cx="${100 + s * bw * .78}" cy="${206 - bh * .15}" rx="${bw * .36}" ry="${bh * .2}" fill="${c}"/><rect x="${100 + s * bw * .3 - lw / 2}" y="${208 - bh * .5}" width="${lw}" height="${bh * .5}" rx="${lw / 2}" fill="${c}"/><ellipse cx="${100 + s * bw * .32}" cy="204" rx="${lw * .68}" ry="5" fill="${lt}"/><ellipse cx="${100 + s * bw * .88}" cy="205" rx="${lw * .7}" ry="4.500" fill="${lt}"/>`).join("")}
+  </g>
+  <g transform="translate(100 ${hy + (zz ? 7 : sad ? 5 : 0)})${zz ? " rotate(5)" : ""}"><g class="head">
+    ${dog ? "" : ear(-1) + ear(1)}
+    ${g > .1 ? `<path d="M${-hr * .55} ${hr * .84}Q0 ${hr * 1.2} ${hr * .55} ${hr * .84}" fill="none" stroke="#1d3f94" stroke-width="6" stroke-linecap="round"/><circle cx="0" cy="${hr * 1.12}" r="${4 + 2 * g}" fill="${g >= 1 ? "#f2a900" : "#dfe6f3"}" stroke="#1b2540" stroke-width="1.200"/>` : ""}
+    <ellipse rx="${hr * 1.08}" ry="${hr * .96}" fill="${c}"/>
+    ${dog ? `<path d="M${-hr * .13} ${-hr * .94}Q0 ${-hr * .3} ${-hr * .14} ${hr * .2}H${hr * .14}Q0 ${-hr * .3} ${hr * .13} ${-hr * .94}Z" fill="${lt}"/>` + ear(-1) + ear(1) : ""}
+    ${face}${eye(-1)}${eye(1)}
+  </g></g></g>
+  ${zz ? `<g fill="#1d3f94" font-family="Kalam,cursive" font-weight="700"><text class="z" x="140" y="${R(208 - (208 - hy + hr * .6) * k)}" font-size="20">z</text><text class="z z2" x="156" y="${R(190 - (208 - hy + hr * .6) * k)}" font-size="26">z</text></g>` : ""}</svg>`;
+}
+const bowlSVG = full => `<svg class="bowl" viewBox="0 0 80 44" aria-hidden="true">${full ? `<path d="M14 18q26 -24 52 0z" fill="#8a5a3a"/><circle cx="30" cy="12" r="4" fill="#a87148"/><circle cx="44" cy="9" r="4" fill="#a87148"/><circle cx="54" cy="14" r="3.500" fill="#a87148"/>` : ""}<path d="M8 17h64l-7 24H15z" fill="#c8102e"/><ellipse cx="40" cy="17" rx="32" ry="4" fill="${full ? "#8a5a3a" : "#8d0b20"}"/></svg>`;
+function petSays(mood, n) {
+  const p = esc(S.pet.name), rule = S.habit;
+  if (mood === "asleep") return `${p} is asleep. You should be too, or at least off the phone.`.replace("You should be too, or at least off the phone.", offLimits() ? "These are your off-limits hours, so why are you here?" : "It's late. Put the phone down quietly.");
+  if (!rule) return `${p} can't grow yet. Choose a habit, and every day you keep it feeds ${p}.`;
+  if (mood === "sad") return S.habit.owed ? `${p} is upset with you. Make up for the slip.` : `${p} is having a hungry day. Tomorrow is a new bowl.`;
+  if (mood === "happy") return `${p} has eaten and grew a little today.`.replace("grew a little today", n > GROWN ? "is proud of you" : "grew a little today");
+  return `${p} is hungry. Keep today's rule to fill the bowl.`;
+}
+function petCard() {
+  const p = S.pet;
+  if (!p) return `<h2>Adopt a pet</h2><p>It grows only on days you keep your habit. It will know when you don't.</p><div class="row pick"><button class="btn" data-adopt="dog">${petSVG({kind: "dog", coat: "Orange", name: "Puppy"}, .12, "waiting")}Puppy</button><button class="btn" data-adopt="cat">${petSVG({kind: "cat", coat: "Grey", name: "Kitten"}, .12, "waiting")}Kitten</button></div>`;
+  const n = petDays(), mood = petMood();
+  return `<section class="pet"><div class="yard"><button id="pet" aria-label="Stroke ${esc(p.name)}">${petSVG(p, Math.min(1, n / GROWN), mood)}</button>${bowlSVG(!!S.habit && mark(dayKey()) === "k")}</div>
+  <p><b>${petSays(mood, n)}</b></p><p class="soft">${esc(p.name)} is ${ageName(n)}, raised on ${n} kept day${n === 1 ? "" : "s"}.${n < GROWN ? ` Fully grown at ${GROWN}.` : ""} <button class="link" id="petset">Change name or coat</button></p></section>`;
+}
+let petSeen = null;
+function wirePet() {
+  document.querySelectorAll("[data-adopt]").forEach(b => b.onclick = () => petSheet(b.dataset.adopt));
+  const el = $("#pet"); if (!el) { petSeen = null; return; }
+  $("#petset").onclick = () => petSheet(S.pet.kind);
+  const n = petDays(), was = petSeen; petSeen = n;
+  if (was !== null && n > was && was < GROWN && !calm()) { // grow in front of you
+    const mood = petMood(); let t = 0;
+    loop(dt => {
+      if (!el.isConnected) return false;
+      t = Math.min(1, t + dt / 1.1); const e = t === 1 ? 1 : 1 - Math.pow(2, -9 * t) * Math.cos(t * 14);
+      el.innerHTML = petSVG(S.pet, Math.max(0, Math.min(1, (was + (n - was) * e) / GROWN)), mood);
+      if (t === 1) return false;
+    });
+    hop(el);
+  }
+  let far = 0, lx = 0, ly = 0, timer;
+  const stroke = e => {
+    el.firstElementChild.classList.add("petted"); clearTimeout(timer);
+    timer = setTimeout(() => el.firstElementChild && el.firstElementChild.classList.remove("petted"), 1100);
+    const b = el.getBoundingClientRect(), x = e.clientX ? e.clientX - b.left : b.width / 2, y = e.clientY ? e.clientY - b.top : b.height / 3;
+    if (calm()) return;
+    const h = document.createElement("span"); h.className = "heart"; h.textContent = "♥"; h.style.left = x + "px"; h.style.top = y + "px"; el.append(h);
+    h.animate([{transform: "translate(-50%,-50%) scale(.4)", opacity: 1}, {transform: `translate(${rnd(-90, 10)}%,-330%) scale(1.3) rotate(${rnd(-25, 25)}deg)`, opacity: 0}], {duration: 1000, easing: "ease-out"}).finished.then(() => h.remove(), () => {});
+  };
+  el.onpointermove = e => { far += Math.hypot(e.clientX - lx, e.clientY - ly); lx = e.clientX; ly = e.clientY; if (far > 46) { far = 0; stroke(e); } };
+  el.onclick = e => { stroke(e); hop(el); if (navigator.vibrate) navigator.vibrate(S.pet.kind === "cat" ? [18, 30, 18, 30, 18, 30, 18] : 25); };
+}
+const hop = el => calm() || el.firstElementChild.classList.contains("asleep") || el.animate([{transform: "none"}, {transform: "scale(1.06,.92)", offset: .2}, {transform: "translateY(-22px) scale(.97,1.05)", offset: .5}, {transform: "scale(1.05,.94)", offset: .82}, {transform: "none"}], {duration: 520, easing: "ease-out"});
+function gaze(x, y) {
+  document.querySelectorAll("#pet .petsvg, .witness .petsvg").forEach(s => {
+    const b = s.getBoundingClientRect(), dx = x - b.left - b.width / 2, dy = y - b.top - b.height * .45, d = Math.hypot(dx, dy) || 1, r = Math.min(1, d / 120);
+    s.style.setProperty("--lx", dx / d * 2.6 * r + "px"); s.style.setProperty("--ly", dy / d * 2.4 * r + "px"); s.style.setProperty("--tilt", dx / d * 5 * r + "deg");
+  });
+}
+let touched = 0;
+addEventListener("pointermove", e => { touched = Date.now(); gaze(e.clientX, e.clientY); }, {passive: true});
+addEventListener("pointerdown", e => { touched = Date.now(); gaze(e.clientX, e.clientY); }, {passive: true});
+setInterval(() => { if (!document.hidden && !calm() && Date.now() - touched > 2500) gaze(rnd(0, innerWidth), rnd(0, innerHeight)); }, 2300);
+function petSheet(kind) {
+  const p = S.pet || {}, coat = p.coat || (kind === "dog" ? "Orange" : "Grey");
+  const s = openSheet(`<h2>${S.pet ? `Change ${esc(p.name)}` : `Name your ${kind === "dog" ? "puppy" : "kitten"}`}</h2><div id="pv" style="width:150px;margin:0 auto"></div>
+  <label class="f" for="pn">Name</label><input type="text" id="pn" maxlength="16" value="${esc(p.name || "")}" placeholder="${kind === "dog" ? "Bruno" : "Mitthu"}">
+  <label class="f" for="pc">Coat</label><select id="pc">${Object.keys(COATS).map(c => `<option ${c === coat ? "selected" : ""}>${c}</option>`).join("")}</select>
+  ${S.pet ? `<label class="f" for="pk">Animal</label><select id="pk"><option value="dog" ${kind === "dog" ? "selected" : ""}>Dog</option><option value="cat" ${kind === "cat" ? "selected" : ""}>Cat</option></select>` : ""}
+  <div class="row" style="margin-top:16px"><button class="btn main" id="ok">${S.pet ? "Save" : "Adopt"}</button><button class="btn" data-close>Cancel</button></div>`);
+  const k = () => $("#pk", s) ? $("#pk", s).value : kind;
+  const pv = () => { $("#pv", s).innerHTML = petSVG({kind: k(), coat: $("#pc", s).value, name: "Preview"}, S.pet ? Math.min(1, petDays() / GROWN) : 0, "waiting"); };
+  s.onchange = pv; pv();
+  $("#ok", s).onclick = () => {
+    S.pet = {base: 0, ...S.pet, kind: k(), coat: $("#pc", s).value, name: $("#pn", s).value.trim() || $("#pn", s).placeholder};
+    save(); s.onchange = null; s.close(); render(); const e = $("#pet"); if (e) { e.scrollIntoView({block: "center"}); hop(e); }
+  };
+}
+const witness = level => S.pet ? `<div class="witness">${petSVG(S.pet, Math.min(1, petDays() / GROWN), "sad")}<span>${esc(S.pet.name)} ${["", "saw that.", "expected better.", "won't look at you."][level]}</span></div>` : "";
+
 /* ---------- views ---------- */
 let toastT;
 function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 3200); }
@@ -381,7 +511,7 @@ function viewToday() {
   $("#view").innerHTML = `
   <h1>${new Date().toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long"})}</h1>
   <div class="remark ${v.level ? "over" : ""}">${remark}${v.level ? `<span class="stamp">${LEVELS[v.level]}</span>` : t ? `<span class="stamp ok">Behaving</span>` : ""}</div>
-  <div style="margin-top:18px"><button class="btn red wide" id="now">Shame me now</button></div>
+  ${petCard()}<div style="margin-top:18px"><button class="btn red wide" id="now">Shame me now</button></div>
   ${habitCard()}
   <h2>Confess screen time</h2>
   ${S.timer ? `<p>You've been on <b>${esc(S.timer.app)}</b> for <b id="el"></b>.</p><div class="row"><button class="btn main" id="stop">Stop and log it</button><button class="btn" id="drop">Discard</button></div>`
@@ -395,7 +525,7 @@ function viewToday() {
   <div class="week">${days.map(x => { const m = total(day(dayKey(x))); return `<span>${x.toLocaleDateString(undefined, {weekday: "short"})}</span><span class="bar ${m >= S.limit ? "late" : ""}"><i style="width:${m / max * 100}%"></i><b style="left:${S.limit / max * 100}%"></b></span><span>${m ? fmt(m) : "–"}</span>`; }).join("")}</div>
   <p class="soft" style="margin-top:8px">The black line is your ${fmt(S.limit)} limit.</p>`;
   $("#now").onclick = () => shame(v.level || 1, v, v.habit ? habitLine() : "");
-  wireHabitCard();
+  wireHabitCard(); wirePet();
   if (S.timer) {
     const upd = () => { const s = Math.max(0, Math.floor((Date.now() - S.timer.start) / 1000)); $("#el").textContent = s < 60 ? s + "s" : fmt(Math.floor(s / 60)); };
     upd(); tick = setInterval(upd, 1000);
@@ -497,6 +627,7 @@ function viewHabit() {
   const today = dayKey(), over = gap(h.start, today) >= 7, k = kept(), n = run("k"), last = h.stage >= h.weeks - 1;
   $("#view").innerHTML = `<h1>${esc(h.app)} training</h1>
   <div class="remark" style="min-height:0">When ${esc(h.trigger)}, I will ${esc(h.instead)}.</div>
+  ${petCard()}
   ${habitCard()}
   <h2>${h.stage >= h.weeks ? "Keeping it up" : `Week ${h.stage + 1} of ${h.weeks}`}</h2>
   <div class="reg">${weekDays().map(x => { const m = mark(x), fut = gap(today, x) > 0, [y, mo, d] = x.split("-").map(Number), dt = new Date(y, mo - 1, d);
@@ -510,7 +641,7 @@ function viewHabit() {
   <textarea id="hl" rows="7">${esc(h.lines)}</textarea>
   <p class="soft">One roast per line. You can use {name} {app} {instead} {trigger} {time} {limit}. Sound, video and emojis come from the Shaming tab.</p>
   <div class="row"><button class="btn" id="ed">Edit habit</button><button class="btn" id="end">Stop training</button></div>`;
-  wireHabitCard();
+  wireHabitCard(); wirePet();
   $("#hl").oninput = e => { h.lines = e.target.value; save(); };
   document.querySelectorAll("[data-d]").forEach(b => b.onclick = () => {
     const x = b.dataset.d, d = day(x);
@@ -529,8 +660,8 @@ function viewHabit() {
   };
   $("#ed").onclick = () => habitForm(h);
   $("#end").onclick = () => {
-    const s = openSheet(`<h2>Stop training this habit?</h2><p>Your plan and the days you marked will be deleted. Your screen time history stays.</p><div class="row"><button class="btn red" id="ok">Stop training</button><button class="btn" data-close>Keep going</button></div>`);
-    $("#ok", s).onclick = () => { S.habit = null; save(); s.close(); render(); };
+    const s = openSheet(`<h2>Stop training this habit?</h2><p>Your plan and the days you marked will be deleted. Your screen time history${S.pet ? ` and ${esc(S.pet.name)}` : ""} will stay.</p><div class="row"><button class="btn red" id="ok">Stop training</button><button class="btn" data-close>Keep going</button></div>`);
+    $("#ok", s).onclick = () => { bankPet(); S.habit = null; save(); s.close(); render(); };
   };
 }
 function habitForm(h) {
@@ -558,6 +689,7 @@ function habitForm(h) {
     if ($("#wo").checked && (!w[0] || !w[1] || w[0] === w[1])) return toast("Set two different off-limits times");
     const app = pick(); if (!app) return;
     const same = h && h.app === app && h.from === from && h.to === to && h.weeks === weeks;
+    if (h && h.app !== app) bankPet();
     const base = h && h.app === app ? h : {marks: {}, repairs: 0, owed: false, lines: h ? h.lines : HABIT_LINES};
     S.habit = {...base, app, from, to, weeks, trigger: tr, instead: ins, win: $("#wo").checked ? w : null, stage: same ? h.stage : 0, start: same ? h.start : dayKey()};
     save(); render(); scrollTo(0, 0);
@@ -669,7 +801,7 @@ function viewSetup() {
     $("#cp").onclick = () => navigator.clipboard ? navigator.clipboard.writeText($("#lk").textContent).then(() => toast("Link copied"), () => toast("Press and hold the link to copy it")) : toast("Press and hold the link to copy it");
   }
   $("#reset").onclick = () => {
-    const s = openSheet(`<h2>Erase everything?</h2><p>Your history, roasts, recordings and videos will be deleted from this phone. This can't be undone.</p><div class="row"><button class="btn red" id="ok">Erase everything</button><button class="btn" data-close>Keep it</button></div>`);
+    const s = openSheet(`<h2>Erase everything?</h2><p>Your history, habit, pet, roasts, recordings and videos will be deleted from this phone. This can't be undone.</p><div class="row"><button class="btn red" id="ok">Erase everything</button><button class="btn" data-close>Keep it</button></div>`);
     $("#ok", s).onclick = async () => { await media("readwrite", x => x.clear()).catch(() => {}); S = defaults(); save(); s.close(); render(); toast("Erased"); };
   };
 }
