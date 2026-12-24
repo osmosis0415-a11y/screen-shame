@@ -1,0 +1,33 @@
+# Screen Shame
+
+An installable web app (PWA) for iPhone and Android that shames you for your screen time with your own audio, video, emojis and roasts.
+
+## What it does
+
+- Sets a daily limit for the whole phone, plus limits per app.
+- Shames you at three levels: Warning (at the limit), Detention (1.5 times) and Parents called (twice).
+- Lets you customise each level: roast lines, phone voice or your own recording, a full-screen video, and an emoji storm.
+- Takes screen time by typing, by timer, or by reading a screenshot of your phone's screen time page.
+- Can shame you when you leave an app, using a Shortcuts (iPhone) or MacroDroid (Android) automation that opens `?caught=AppName`.
+
+## What it can't do
+
+Neither iOS nor Android lets a web app read screen time, block other apps, or run in the background. Automatic totals would need a native app.
+
+## Host it
+
+In the repo, open Settings, then Pages, choose "Deploy from a branch", and pick `main` and `/ (root)`. There is no build step. On GitHub's free plan the repo must be public for Pages.
+
+## Run it locally
+
+    python3 -m http.server 8000
+
+Then open http://localhost:8000.
+
+## Privacy
+
+Settings, history, recordings and videos stay in the browser on your device. There is no server or account. Reading a screenshot downloads the Tesseract.js text reader from jsDelivr; the picture itself is not uploaded.
+
+When you change any file, raise the `CACHE` version in `sw.js`.
+
+Fonts: Kalam and Mukta, SIL Open Font License.
