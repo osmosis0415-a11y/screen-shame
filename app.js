@@ -11,15 +11,15 @@ const defaults = () => ({
   apps: {Instagram: 45, YouTube: 60, WhatsApp: 0},
   days: {}, timer: null, habit: null,
   shame: {
-    1: {emoji: true, emojis: "👀 🙄 📱", audio: true, src: "voice", video: false, lines:
+    1: {emoji: true, move: "rain", emojis: "👀 🙄 📱", audio: true, src: "voice", video: false, lines:
 `{name}, {time} on your phone today. The limit was {limit}.
 Your charger works harder than you do, {name}.
 {app} says thank you for your service. Nobody else does.`},
-    2: {emoji: true, emojis: "🤡 😬 🫵 📵", audio: true, src: "voice", video: false, lines:
+    2: {emoji: true, move: "cannon", emojis: "🤡 😬 🫵 📵", audio: true, src: "voice", video: false, lines:
 `{name}. {time}. You set the limit yourself and still lost.
 {over} over the limit. That was a whole chapter, {name}.
 Your thumb has done more cardio than the rest of you today.`},
-    3: {emoji: true, emojis: "🤡 💀 🚨 🗑️ 🫵", audio: true, src: "voice", video: false, lines:
+    3: {emoji: true, move: "swarm", emojis: "🤡 💀 🚨 🗑️ 🫵", audio: true, src: "voice", video: false, lines:
 `{time}, {name}. Double your limit. Even the algorithm is worried.
 Everyone, look at {name}. {time} today, and nothing to show for it.
 {name}, the phone needs a break from you. Put it down. Now.`}
@@ -140,7 +140,12 @@ function findTimes(text) {
 }
 
 /* ---------- shame ---------- */
-let stopShame = () => {};
+let stopShame = () => {}, silence = () => {};
+function clearStage() {
+  const st = $("#stage"); stopStorm(); stopStorm = () => {};
+  st.getAnimations().forEach(x => x.cancel()); st.style.pointerEvents = ""; st.token = {};
+  st.hidden = true; st.innerHTML = "";
+}
 function fill(line, v, talk) {
   const f = talk ? spoken : fmt;
   const map = {name: S.name || "you there", time: f(v.time), limit: f(v.limit), over: f(Math.max(0, v.time - v.limit)), app: v.app,
@@ -148,19 +153,19 @@ function fill(line, v, talk) {
   return line.replace(/\{(name|time|limit|over|app|instead|trigger)\}/g, (_, k) => map[k]);
 }
 async function shame(level, v, text) {
-  stopShame();
+  stopShame(); clearStage();
   const c = S.shame[level], stage = $("#stage"), urls = [];
   const lines = c.lines.split("\n").map(s => s.trim()).filter(Boolean);
   const line = text || lines[Math.floor(Math.random() * lines.length)] || "{time}, {name}.";
   let audio, live = true;
-  stopShame = () => {
-    live = false; stopShame = () => {};
+  silence = () => {
+    live = false; silence = () => {};
     if (audio) audio.pause();
     const vid = $("video", stage); if (vid) vid.pause();
     if (window.speechSynthesis) speechSynthesis.cancel();
-    urls.forEach(u => URL.revokeObjectURL(u));
-    stage.hidden = true; stage.innerHTML = "";
+    if (navigator.vibrate) navigator.vibrate(0);
   };
+  stopShame = () => { silence(); urls.forEach(u => URL.revokeObjectURL(u)); stopShame = clearStage; clearStage(); };
   const useVoice = c.audio && c.src === "voice" && window.speechSynthesis;
   // Speech and playback must begin inside the tap, before anything is awaited.
   if (useVoice) {
@@ -172,12 +177,16 @@ async function shame(level, v, text) {
   } else if (c.audio && c.src === "file") { audio = new Audio(); audio.loop = level === 3; }
 
   stage.className = "l" + level;
-  stage.innerHTML = `<div class="stamp">${LEVELS[level]}</div><p class="say">${esc(fill(line, v))}</p><button class="btn"></button>`;
+  stage.innerHTML = `<div class="stamp">${LEVELS[level]}</div><p class="sr" role="alert">${esc(fill(line, v))}</p><p class="say" aria-hidden="true"></p><button class="btn"></button>`;
   $(".btn", stage).textContent = v.habit && S.habit ? `OK, I'll ${S.habit.instead}` : "I'm putting it down";
   stage.hidden = false;
-  $(".btn", stage).onclick = () => stopShame();
+  $(".btn", stage).onclick = tear;
   $(".btn", stage).focus({preventScroll: true});
-  if (c.emoji) storm(stage, c.emojis, 12 + level * 10);
+  sayIt(stage, fill(line, v), level);
+  slam($(".stamp", stage)); jolt(stage, 340, level * 3);
+  if (level === 2 && !c.video) writeLines(stage, v.app);
+  if (level === 3 && !c.video && !calm()) stage.insertAdjacentHTML("afterbegin", '<div class="siren" aria-hidden="true"></div>');
+  if (c.emoji) storm(stage, c.emojis, c.move, level);
 
   const [a, vi] = await Promise.all([audio ? getMedia("a" + level) : null, c.video ? getMedia("v" + level) : null]);
   if (!live) return;
@@ -189,11 +198,12 @@ async function shame(level, v, text) {
     b.onclick = () => { b.remove(); if (audio && audio.src) audio.play().catch(() => {}); const x = $("video", stage); if (x) x.play().catch(() => {}); };
     stage.insertBefore(b, stage.lastElementChild);
   });
+  if (!vi && c.video && level === 2) writeLines(stage, v.app);
   if (vi) {
     const el = document.createElement("video");
     el.playsInline = true; el.setAttribute("playsinline", ""); el.loop = true;
     el.muted = !!(useVoice || a); el.src = url(vi);
-    stage.classList.add("vid"); stage.prepend(el); retry(el);
+    stage.classList.add("vid"); stage.querySelectorAll(".board,.siren").forEach(x => x.remove()); stage.prepend(el); retry(el);
   }
   if (a) { audio.src = url(a); retry(audio); }
 }
@@ -201,15 +211,142 @@ function split(s) {
   s = s.replace(/\s+/g, "");
   return window.Intl && Intl.Segmenter ? [...new Intl.Segmenter().segment(s)].map(x => x.segment) : Array.from(s);
 }
-function storm(stage, set, n) {
+/* ---------- animation ----------
+   Emojis are drawn once to small sprites, then moved on one canvas, so 60 of them stay smooth on a phone. */
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const rnd = (a, b) => a + Math.random() * (b - a);
+let stopStorm = () => {};
+function layer(host) {
+  const cv = document.createElement("canvas"), W = innerWidth, H = innerHeight, k = Math.min(2, devicePixelRatio || 1);
+  cv.className = "fx"; cv.setAttribute("aria-hidden", "true"); cv.width = W * k; cv.height = H * k;
+  host.append(cv);
+  const g = cv.getContext("2d"); g.scale(k, k);
+  return {cv, g, W, H, k};
+}
+function loop(frame) {
+  let id, last = 0;
+  const f = t => { const dt = last ? Math.min(.04, (t - last) / 1000) : .016; last = t; if (frame(dt) !== false) id = requestAnimationFrame(f); };
+  id = requestAnimationFrame(f);
+  return () => cancelAnimationFrame(id);
+}
+function storm(stage, set, move, level) {
+  stopStorm();
   const list = split(set); if (!list.length) return;
-  for (let i = 0; i < n; i++) {
-    const e = document.createElement("span");
-    e.className = "em"; e.setAttribute("aria-hidden", "true"); e.textContent = list[i % list.length];
-    const dur = 2.6 + Math.random() * 3;
-    e.style.cssText = `left:${Math.random() * 92}%;font-size:${30 + Math.random() * 40}px;animation-duration:${dur}s;animation-delay:-${Math.random() * dur}s;--r:${Math.random() * 500 - 250}deg;--t:${Math.random() * 90}%`;
-    stage.append(e);
+  const {g, W, H, k} = layer(stage), S0 = 72;
+  const sprites = list.map(e => {
+    const s = document.createElement("canvas"); s.width = s.height = S0 * 1.4 * k;
+    const x = s.getContext("2d"); x.scale(k, k); x.font = `${S0}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+    x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(e, S0 * .7, S0 * .75); return s;
+  });
+  const draw = p => {
+    const s = S0 * 1.4 * p.s;
+    g.save(); g.globalAlpha = p.o === undefined ? 1 : p.o; g.translate(p.x, p.y); g.rotate(p.r); g.drawImage(sprites[p.i], -s / 2, -s / 2, s, s); g.restore();
+  };
+  const N = move === "swarm" ? 34 : 18 + level * 8;
+  const ps = [...Array(N)].map((_, i) => ({i: i % sprites.length, r: rnd(-.5, .5), vr: rnd(-2.5, 2.5), d: Math.random()}));
+  if (calm()) { ps.slice(0, 16).forEach(p => { p.x = rnd(20, W - 20); p.y = rnd(20, H - 90); p.s = .6; draw(p); }); return; }
+  const card = () => { const e = $(".say", stage); return e ? e.getBoundingClientRect() : {left: 0, right: 0, top: H, width: 0, height: 0}; };
+  // Emojis land on the roast and bounce off it.
+  const bounce = (p, b, was) => {
+    const h = S0 * p.s * .45;
+    if (p.vy > 0 && was + h <= b.top && p.y + h > b.top && p.x > b.left - 10 && p.x < b.right + 10) {
+      p.y = b.top - h; p.vy *= -rnd(.35, .6); p.vx += (p.x < b.left + b.width / 2 ? -1 : 1) * rnd(30, 120); p.vr = p.vx / 40;
+    }
+  };
+  if (move === "rain") {
+    const drop = (p, first) => Object.assign(p, {x: rnd(0, W), y: first ? rnd(-H, 0) : rnd(-160, -50), s: .35 + p.d * .6, vx: rnd(-20, 20), vy: 80 + p.d * 160});
+    ps.forEach(p => drop(p, true)); ps.sort((a, b) => a.d - b.d);
+    stopStorm = loop(dt => {
+      const b = card(); g.clearRect(0, 0, W, H);
+      for (const p of ps) { const y = p.y; p.vy += 420 * dt * (.4 + p.d); p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; bounce(p, b, y); if (p.y > H + 60) drop(p); draw(p); }
+    });
+  } else if (move === "cannon") {
+    let t = 0, side = 0; const G = 900, V = Math.sqrt(2 * G * H);
+    ps.forEach((p, i) => { p.wait = Math.floor(i / 6) * .55 + (i % 6) * .03; p.y = H + 99; });
+    const fire = p => { const left = p.lane; Object.assign(p, {x: left ? -20 : W + 20, y: H * .92, s: rnd(.45, .95), vx: (left ? 1 : -1) * rnd(.25, 1) * W * .75, vy: -V * rnd(.55, .92), vr: rnd(-7, 7), on: true}); };
+    stopStorm = loop(dt => {
+      t += dt; const b = card(); g.clearRect(0, 0, W, H);
+      ps.forEach((p, i) => {
+        if (!p.on) { if (t >= p.wait) { p.lane = Math.floor(i / 6) % 2 === side; fire(p); } return; }
+        const y = p.y; p.vy += G * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; bounce(p, b, y); draw(p);
+        if (p.y > H + 70) { p.on = false; p.wait = t + rnd(.2, .5); }
+      });
+    });
+  } else {
+    // Circles the roast in depth, then one by one flies into your face.
+    ps.forEach((p, i) => { p.a = i / N * Math.PI * 2; p.tier = (i % 3) - 1; p.next = rnd(1.4, 7); p.t = 0; });
+    let t = 0;
+    stopStorm = loop(dt => {
+      t += dt; const b = card(), cx = W / 2, cy = b.top + b.height / 2, grow = Math.min(1, t / .9), ease = 1 - (1 - grow) ** 3;
+      g.clearRect(0, 0, W, H);
+      for (const p of ps) {
+        p.a += dt * (1.1 + .25 * p.tier); const z = Math.sin(p.a);
+        const ox = cx + Math.cos(p.a) * W * .46 * ease, oy = cy + z * (b.height / 2 + 70) * ease + p.tier * H * .13 * ease;
+        p.r += p.vr * dt * .5; p.next -= dt;
+        if (p.next < 0 && !p.t) { p.t = .001; p.tx = rnd(W * .15, W * .85); p.ty = rnd(H * .15, H * .75); }
+        if (p.t) {
+          p.t += dt / .85; const q = Math.min(1, p.t), e = q * q * q;
+          p.x = ox + (p.tx - ox) * e; p.y = oy + (p.ty - oy) * e; p.s = .5 + e * 5; p.o = q > .75 ? (1 - q) * 4 : 1; p.z = 2 + e;
+          if (q >= 1) { p.t = 0; p.o = 1; p.next = rnd(3, 8); }
+        } else { p.x = ox; p.y = oy; p.s = (.42 + .34 * (z + 1) / 2) * ease; p.o = 1; p.z = z; }
+      }
+      ps.sort((a, b) => a.z - b.z).forEach(draw);
+    });
   }
+}
+function slam(el, delay = 0) {
+  if (!el || calm()) return;
+  el.animate([{transform: "rotate(-22deg) scale(4.5)", opacity: 0}, {opacity: 1, offset: .5}, {transform: "rotate(-8deg) scale(.9)", offset: .82}, {transform: "rotate(-8deg) scale(1)"}],
+    {duration: 420, delay, easing: "cubic-bezier(.5,0,.9,.5)", fill: "backwards"});
+}
+function jolt(el, delay, px) {
+  if (calm()) return;
+  el.animate([{transform: "none"}, {transform: `translate(${-px}px,${px}px) rotate(-.6deg)`}, {transform: `translate(${px}px,${-px / 2}px) rotate(.5deg)`}, {transform: "none"}], {duration: 220, delay});
+}
+/* Warning and Detention write the roast out like a pen. Parents called slams it down word by word. */
+function sayIt(stage, line, level) {
+  const p = $(".say", stage), words = line.split(/\s+/).filter(Boolean);
+  p.innerHTML = words.map(w => `<span>${esc(w)}</span>`).join(" ");
+  if (calm()) return;
+  const gapMs = Math.min(level === 3 ? 210 : 150, 2400 / words.length), start = 420;
+  [...p.children].forEach((s, i) => {
+    const delay = start + i * gapMs;
+    if (level === 3) {
+      s.animate([{transform: "scale(3.2)", opacity: 0}, {transform: "scale(.94)", opacity: 1, offset: .8}, {transform: "none", opacity: 1}], {duration: 200, delay, easing: "ease-in", fill: "backwards"});
+      jolt(p, delay + 150, 4);
+    } else s.animate([{clipPath: "inset(-20% 100% -20% 0)"}, {clipPath: "inset(-20% -10% -20% 0)"}], {duration: gapMs * 1.3, delay, fill: "backwards"});
+  });
+  if (navigator.vibrate) navigator.vibrate(level === 3 ? [0, start].concat(...words.slice(0, 20).map(() => [45, Math.max(20, gapMs - 45)])) : level === 2 ? [120, 80, 120] : 80);
+}
+/* The blackboard: the same line, written out again and again. */
+function writeLines(stage, app) {
+  const el = document.createElement("div"); el.className = "board"; el.setAttribute("aria-hidden", "true");
+  const n = Math.ceil(innerHeight / 52);
+  el.innerHTML = `<p>I will not open ${esc(app === "Your phone" ? "my phone" : app)} again.</p>`.repeat(n);
+  stage.prepend(el);
+  if (!calm()) [...el.children].forEach((p, i) => p.animate([{clipPath: "inset(0 100% 0 0)", offset: 0}, {clipPath: "inset(0 0 0 0)", offset: 1}], {duration: 900, delay: 500 + i * 620, fill: "backwards", easing: "steps(26)"}));
+}
+/* The page is torn off when you give in. */
+function tear() {
+  const st = $("#stage");
+  if (calm() || st.hidden) return stopShame();
+  silence(); st.style.pointerEvents = "none";
+  const token = st.token;
+  const done = () => { if (st.token === token) stopShame(); };
+  st.animate([{transform: "none"}, {transform: "translateY(3%) rotate(1.5deg)", offset: .25}, {transform: "translate(-25%,-125%) rotate(-16deg)"}], {duration: 460, easing: "ease-in", fill: "forwards"}).finished.then(done, () => {});
+}
+/* Paper confetti for a day kept or a week passed. */
+function cheer(x, y, n) {
+  if (calm()) return;
+  const {cv, g, W, H} = layer(document.body), col = ["#1d3f94", "#f2a900", "#20704a", "#c3d5ef", "#c8102e"];
+  cv.classList.add("top");
+  const ps = [...Array(n)].map((_, i) => { const a = rnd(-Math.PI * .92, -Math.PI * .08), v = rnd(260, 820); return {x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, w: rnd(6, 11), h: rnd(9, 16), r: rnd(0, 6), vr: rnd(-9, 9), f: rnd(0, 6), c: col[i % 5]}; });
+  let t = 0;
+  loop(dt => {
+    t += dt; g.clearRect(0, 0, W, H); g.globalAlpha = Math.max(0, Math.min(1, (2.2 - t) * 2));
+    for (const p of ps) { p.vx *= 1 - 1.6 * dt; p.vy = p.vy * (1 - 1.2 * dt) + 780 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; p.f += 9 * dt; g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.scale(1, Math.cos(p.f)); g.fillStyle = p.c; g.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); g.restore(); }
+    if (t > 2.2) { cv.remove(); return false; }
+  });
 }
 /* Shame only when a new level is reached, so logging five minutes is not punished five times. */
 function judge() {
@@ -350,7 +487,7 @@ function habitCard() {
 }
 function wireHabitCard() {
   if ($("#hnew")) $("#hnew").onclick = () => { S.tab = "habit"; save(); render(); scrollTo(0, 0); };
-  if ($("#hk")) $("#hk").onclick = () => { S.habit.marks[dayKey()] = "k"; save(); render(); const n = run("k"); toast(n > 1 ? `${n} days in a row` : "Day marked as kept"); };
+  if ($("#hk")) $("#hk").onclick = e => { const b = e.currentTarget.getBoundingClientRect(); S.habit.marks[dayKey()] = "k"; save(); render(); const n = run("k"); cheer(b.left + b.width / 2, b.top, Math.min(110, 40 + n * 10)); const c = $(`[data-d="${dayKey()}"] b`); if (c) c.classList.add("ink"); toast(n > 1 ? `${n} days in a row` : "Day marked as kept"); };
   if ($("#hs")) $("#hs").onclick = () => { S.habit.marks[dayKey()] = "s"; owe(); render(); shame(Math.min(3, run("s")), habitVerdict(), habitLine()); };
   if ($("#paid")) $("#paid").onclick = () => { S.habit.owed = false; S.habit.repairs++; save(); render(); toast("Made up for"); };
 }
@@ -387,7 +524,7 @@ function viewHabit() {
     weekDays().forEach(x => { const m = mark(x); if (m) h.marks[x] = m; }); // freeze before the limit changes
     if (won) h.stage = Math.min(h.weeks, h.stage + 1);
     h.start = today; save(); render(); scrollTo(0, 0);
-    if (won) openSheet(`<h2>Week passed</h2><p>You kept ${k} of 7 days. ${h.stage >= h.weeks ? `You've reached your target of ${fmt(h.to)}. Keep marking days so it stays that way.` : `Your new limit is ${fmt(stageLimit(h))} a day.`}</p><button class="btn main" data-close>Start the week</button>`);
+    if (won) openSheet(`<h2>Week passed</h2><p>You kept ${k} of 7 days. ${h.stage >= h.weeks ? `You've reached your target of ${fmt(h.to)}. Keep marking days so it stays that way.` : `Your new limit is ${fmt(stageLimit(h))} a day.`}</p><button class="btn main" data-close>Start the week</button>`), cheer(innerWidth / 2, innerHeight * .55, 160);
     else shame(k <= 2 ? 3 : 2, habitVerdict(), `{name}, ${k} out of 7. You repeat the week.`);
   };
   $("#ed").onclick = () => habitForm(h);
@@ -446,10 +583,11 @@ async function viewShaming() {
   <div class="opts" ${c.video ? "" : "hidden"}><p id="vn"></p><button class="btn" id="vpick">Choose or film a video</button><input type="file" id="vf" accept="video/*" hidden>
   <p class="soft" style="margin:8px 0 0">The video's own sound plays only when Audio is off.</p></div>
   <label class="sw"><input type="checkbox" id="emoji" ${c.emoji ? "checked" : ""}>Emoji storm</label>
-  <div class="opts" ${c.emoji ? "" : "hidden"}><input type="text" id="emojis" aria-label="Emojis" value="${esc(c.emojis)}"></div>`;
+  <div class="opts" ${c.emoji ? "" : "hidden"}><input type="text" id="emojis" aria-label="Emojis" value="${esc(c.emojis)}"><label class="f" for="move">How they move</label><select id="move">${Object.entries({rain: "Rain that bounces off the roast", cannon: "Fired from both sides", swarm: "Circle, then fly at your face"}).map(([k, t]) => `<option value="${k}" ${c.move === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>`;
   document.querySelectorAll("[data-l]").forEach(b => b.onclick = () => { stopRec(); S.level = +b.dataset.l; save(); render(); });
   $("#try").onclick = () => { const f = {1: 1, 2: 1.6, 3: 2.2}[l]; shame(l, {app: Object.keys(S.apps)[0] || "Your phone", time: S.limit * f, limit: S.limit}); };
   $("#lines").oninput = e => { c.lines = e.target.value; save(); };
+  $("#move").onchange = e => { c.move = e.target.value; save(); };
   $("#emojis").oninput = e => { c.emojis = e.target.value; save(); };
   for (const k of ["audio", "video", "emoji"]) $("#" + k).onchange = e => { stopRec(); c[k] = e.target.checked; save(); render(); };
   $("#src").onchange = e => { stopRec(); c.src = e.target.value; save(); render(); };
@@ -539,16 +677,16 @@ function viewSetup() {
 /* ---------- start ---------- */
 // Browsers only allow sound after a tap, so arrivals from a link get one button first.
 function gate(level, v, title, text) {
-  const st = $("#stage"); st.className = "l" + level;
+  clearStage(); const st = $("#stage"); st.className = "l" + level;
   st.innerHTML = `<div class="stamp">${LEVELS[level]}</div><p class="say">${esc(title)}</p><button class="btn">Face it</button>`;
-  st.hidden = false; $(".btn", st).onclick = () => shame(level, v, text);
+  st.hidden = false; slam($(".stamp", st)); $(".btn", st).onclick = () => shame(level, v, text);
 }
 function remind(app, n, mine) {
-  const st = $("#stage"), h = S.habit; st.className = "l1";
+  clearStage(); const st = $("#stage"), h = S.habit; st.className = "l1"; stopShame = clearStage;
   st.innerHTML = `<div class="stamp">Reminder</div><p class="say"></p><button class="btn"></button>`;
   $(".say", st).textContent = `That's ${app} ${n === 1 ? "once" : "twice"} today. ${mine ? `When ${h.trigger.replace(/^I /, "you ")}, you said you'd ${h.instead}.` : "The third time, you get shamed."}`;
   $(".btn", st).textContent = mine ? `I'll ${h.instead}` : "Understood";
-  st.hidden = false; $(".btn", st).onclick = () => { st.hidden = true; st.innerHTML = ""; };
+  st.hidden = false; slam($(".stamp", st)); $(".btn", st).onclick = tear;
 }
 function arrive() {
   const q = new URLSearchParams(location.search), app = (q.get("caught") || "").trim().slice(0, 30);
